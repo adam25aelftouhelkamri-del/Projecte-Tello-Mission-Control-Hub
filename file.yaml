@@ -1,0 +1,430 @@
+openapi: 3.0.3
+info:
+  title: Tello Drone Broker API
+  version: 1.0.0
+  description: |
+    API REST de solo lectura del servidor Broker que controla el acceso a un dron DJI Tello.
+    El Broker serializa el control: un único piloto activo a la vez y el resto de usuarios
+    en una cola FIFO. Los endpoints exponen el estado de la cola, el historial de órdenes
+    ejecutadas y la última captura de telemetría recibida por UDP (puerto 8890).
+  contact:
+    name: Equipo Broker Tello
+  license:
+    name: MIT
+    url: [opensource.org](https://opensource.org/licenses/MIT)
+
+servers:
+  - url: [localhost](http://localhost:8080)
+    description: Broker local
+  - url: http://{host}:{port}
+    description: Broker configurable
+    variables:
+      host:
+        default: 192.168.10.2
+      port:
+        default: "8080"
+
+tags:
+  - name: Queue
+    description: Gestión del turno de pilotaje
+  - name: History
+    description: Registro de órdenes ejecutadas
+  - name: Telemetry
+    description: Estado del dron
+
+paths:
+  /api/v1/queue:
+    get:
+      tags: [Queue]
+      operationId: getQueue
+      summary: Obtiene el piloto activo y la cola de espera FIFO
+      description: |
+        Devuelve el usuario que tiene actualmente el control del dron y la lista
+        ordenada de usuarios en espera (el índice 0 es el siguiente en recibir el control).
+      responses:
+        "200":
+          description: Estado actual de la cola
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QueueState"
+              example:
+                activePilot:
+                  userId: "u-1a2b3c"
+                  username: "marta"
+                  connectedAt: "2026-11-18T10:15:02Z"
+                  controlSince: "2026-11-18T10:20:00Z"
+                  remainingSeconds: 95
+                waiting:
+                  - userId: "u-4d5e6f"
+                    username: "jordi"
+                    position: 1
+                    enqueuedAt: "2026-11-18T10:18:41Z"
+                  - userId: "u-7g8h9i"
+                    username: "laia"
+                    position: 2
+                    enqueuedAt: "2026-11-18T10:19:10Z"
+                queueLength: 2
+                turnDurationSeconds: 180
+                timestamp: "2026-11-18T10:21:25Z"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/history:
+    get:
+      tags: [History]
+      operationId: getHistory
+      summary: Registro cronológico de órdenes ejecutadas
+      description: |
+        Devuelve las órdenes enviadas al dron en orden cronológico ascendente,
+        con su timestamp, identificador de orden, usuario emisor y respuesta del dron.
+      parameters:
+        - name: limit
+          in: query
+          description: Número máximo de registros a devolver
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+        - name: offset
+          in: query
+          description: Número de registros a omitir (paginación)
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: userId
+          in: query
+          description: Filtra por identificador de usuario
+          required: false
+          schema:
+            type: string
+        - name: since
+          in: query
+          description: Devuelve solo órdenes posteriores a este instante (ISO 8601)
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Historial de órdenes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandHistory"
+              example:
+                total: 3
+                limit: 100
+                offset: 0
+                items:
+                  - commandId: "cmd-000101"
+                    userId: "u-1a2b3c"
+                    command: "takeoff"
+                    arguments: []
+                    issuedAt: "2026-11-18T10:20:05.120Z"
+                    executedAt: "2026-11-18T10:20:05.180Z"
+                    status: "ok"
+                    droneResponse: "ok"
+                    latencyMs: 60
+                  - commandId: "cmd-000102"
+                    userId: "u-1a2b3c"
+                    command: "up"
+                    arguments: ["50"]
+                    issuedAt: "2026-11-18T10:20:12.003Z"
+                    executedAt: "2026-11-18T10:20:12.071Z"
+                    status: "ok"
+                    droneResponse: "ok"
+                    latencyMs: 68
+                  - commandId: "cmd-000103"
+                    userId: "u-1a2b3c"
+                    command: "flip"
+                    arguments: ["f"]
+                    issuedAt: "2026-11-18T10:20:30.500Z"
+                    executedAt: "2026-11-18T10:20:30.590Z"
+                    status: "error"
+                    droneResponse: "error No valid imu"
+                    latencyMs: 90
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/telemetry:
+    get:
+      tags: [Telemetry]
+      operationId: getTelemetry
+      summary: Última captura de estado del dron
+      description: |
+        Devuelve el último paquete de estado recibido del Tello: batería, altura,
+        temperaturas y velocidades. Si no se ha recibido telemetría reciente,
+        responde 503.
+      responses:
+        "200":
+          description: Última telemetría disponible
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Telemetry"
+              example:
+                capturedAt: "2026-11-18T10:21:24.870Z"
+                ageMs: 130
+                connected: true
+                battery:
+                  percent: 78
+                height:
+                  cm: 120
+                  tofCm: 118
+                  barometerM: 12.45
+                temperature:
+                  lowC: 62
+                  highC: 65
+                speed:
+                  vgx: 10
+                  vgy: 0
+                  vgz: -5
+                attitude:
+                  pitch: 1
+                  roll: -2
+                  yaw: 45
+                flightTimeSeconds: 82
+        "503":
+          description: No hay telemetría disponible (dron desconectado o datos caducados)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                code: "TELEMETRY_UNAVAILABLE"
+                message: "No se ha recibido estado del dron en los últimos 5 segundos"
+                timestamp: "2026-11-18T10:21:25Z"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+  schemas:
+    ActivePilot:
+      type: object
+      nullable: true
+      description: Usuario con el control actual; null si nadie pilota
+      required: [userId, controlSince]
+      properties:
+        userId:
+          type: string
+          example: "u-1a2b3c"
+        username:
+          type: string
+          example: "marta"
+        connectedAt:
+          type: string
+          format: date-time
+        controlSince:
+          type: string
+          format: date-time
+        remainingSeconds:
+          type: integer
+          minimum: 0
+          description: Segundos restantes del turno
+
+    WaitingUser:
+      type: object
+      required: [userId, position, enqueuedAt]
+      properties:
+        userId:
+          type: string
+        username:
+          type: string
+        position:
+          type: integer
+          minimum: 1
+          description: Posición en la cola (1 = siguiente)
+        enqueuedAt:
+          type: string
+          format: date-time
+
+    QueueState:
+      type: object
+      required: [activePilot, waiting, queueLength, timestamp]
+      properties:
+        activePilot:
+          $ref: "#/components/schemas/ActivePilot"
+        waiting:
+          type: array
+          description: Usuarios en espera en orden FIFO
+          items:
+            $ref: "#/components/schemas/WaitingUser"
+        queueLength:
+          type: integer
+          minimum: 0
+        turnDurationSeconds:
+          type: integer
+          minimum: 1
+          description: Duración máxima de cada turno
+        timestamp:
+          type: string
+          format: date-time
+
+    CommandRecord:
+      type: object
+      required: [commandId, userId, command, issuedAt, status]
+      properties:
+        commandId:
+          type: string
+          description: Identificador único y monotónico de la orden
+          example: "cmd-000101"
+        userId:
+          type: string
+        command:
+          type: string
+          description: Orden del SDK de Tello
+          enum: [command, takeoff, land, emergency, streamon, streamoff,
+                 up, down, left, right, forward, back, cw, ccw, flip,
+                 go, curve, stop, speed, rc]
+        arguments:
+          type: array
+          items:
+            type: string
+        issuedAt:
+          type: string
+          format: date-time
+          description: Instante en que el Broker recibió la orden
+        executedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Instante en que el dron respondió
+        status:
+          type: string
+          enum: [ok, error, timeout, rejected]
+        droneResponse:
+          type: string
+          nullable: true
+        latencyMs:
+          type: integer
+          minimum: 0
+          nullable: true
+
+    CommandHistory:
+      type: object
+      required: [total, items]
+      properties:
+        total:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+        offset:
+          type: integer
+        items:
+          type: array
+          description: Órdenes en orden cronológico ascendente
+          items:
+            $ref: "#/components/schemas/CommandRecord"
+
+    Telemetry:
+      type: object
+      required: [capturedAt, battery, height, temperature, speed]
+      properties:
+        capturedAt:
+          type: string
+          format: date-time
+        ageMs:
+          type: integer
+          minimum: 0
+          description: Antigüedad de la captura en milisegundos
+        connected:
+          type: boolean
+        battery:
+          type: object
+          required: [percent]
+          properties:
+            percent:
+              type: integer
+              minimum: 0
+              maximum: 100
+              description: Campo "bat" del SDK
+        height:
+          type: object
+          required: [cm]
+          properties:
+            cm:
+              type: integer
+              description: Altura relativa al despegue (campo "h")
+            tofCm:
+              type: integer
+              description: Distancia ToF al suelo (campo "tof")
+            barometerM:
+              type: number
+              format: float
+              description: Altitud barométrica (campo "baro")
+        temperature:
+          type: object
+          required: [lowC, highC]
+          properties:
+            lowC:
+              type: integer
+              description: Temperatura mínima en °C (campo "templ")
+            highC:
+              type: integer
+              description: Temperatura máxima en °C (campo "temph")
+        speed:
+          type: object
+          description: Velocidades en dm/s (campos "vgx", "vgy", "vgz")
+          required: [vgx, vgy, vgz]
+          properties:
+            vgx:
+              type: integer
+            vgy:
+              type: integer
+            vgz:
+              type: integer
+        attitude:
+          type: object
+          properties:
+            pitch:
+              type: integer
+            roll:
+              type: integer
+            yaw:
+              type: integer
+        flightTimeSeconds:
+          type: integer
+          minimum: 0
+          description: Tiempo de motores encendidos (campo "time")
+
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+
+  responses:
+    BadRequest:
+      description: Parámetros de consulta inválidos
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: "INVALID_PARAMETER"
+            message: "El parámetro 'limit' debe estar entre 1 y 1000"
+            timestamp: "2026-11-18T10:21:25Z"
+    InternalError:
+      description: Error interno del Broker
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: "INTERNAL_ERROR"
+            message: "Error inesperado en el servidor"
+            timestamp: "2026-11-18T10:21:25Z"
