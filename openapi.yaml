@@ -54,7 +54,7 @@ paths:
                   username: "marta"
                   connectedAt: "2026-11-18T10:15:02Z"
                   controlSince: "2026-11-18T10:20:00Z"
-                  remainingSeconds: 95
+                  remainingSeconds: 45
                 waiting:
                   - userId: "u-4d5e6f"
                     username: "jordi"
@@ -65,7 +65,7 @@ paths:
                     position: 2
                     enqueuedAt: "2026-11-18T10:19:10Z"
                 queueLength: 2
-                turnDurationSeconds: 180
+                turnDurationSeconds: 60
                 timestamp: "2026-11-18T10:21:25Z"
         "500":
           $ref: "#/components/responses/InternalError"
