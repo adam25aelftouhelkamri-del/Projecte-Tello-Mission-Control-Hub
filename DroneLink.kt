@@ -62,21 +62,3 @@ class DroneLink(private val droneIp: String) {
         }
     }
 }
-
-fun main() {
-    // Prueba con el simulador (ejecutar TelloSimulator.kt antes)
-    val link = DroneLink("127.0.0.1")
-
-    // Escuchar la telemetría e imprimir cada línea
-    link.startTelemetryListener { line -> println("TELEMETRÍA: $line") }
-
-    // Enviar órdenes e imprimir cada respuesta
-    println(link.sendCommand("command"))
-    println(link.sendCommand("takeoff"))
-    println(link.sendCommand("up 50"))
-    println(link.sendCommand("battery?"))
-    println(link.sendCommand("land"))
-
-    // Esperar 1 s para recibir algunas líneas de telemetría
-    Thread.sleep(1000)
-}
