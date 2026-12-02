@@ -2,26 +2,26 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 object PasswordUtils {
     private const val SALT_BYTES = 16
     private val random = SecureRandom()
-    private val enc = Base64.getEncoder()
-    private val dec = Base64.getDecoder()
+    private val encoder = Base64.getEncoder()
+    private val decoder = Base64.getDecoder()
 
     data class HashedPassword(val salt: String, val hash: String)
 
-    // 1) SHA-256 + salt aleatoria por usuario
     fun hashPassword(password: String): HashedPassword {
         val salt = ByteArray(SALT_BYTES).also { random.nextBytes(it) }
-        return HashedPassword(enc.encodeToString(salt), enc.encodeToString(sha256(salt, password)))
+        return HashedPassword(
+            salt = encoder.encodeToString(salt),
+            hash = encoder.encodeToString(sha256(salt, password))
+        )
     }
 
-    // 2) Verificación de credenciales (comparación en tiempo constante)
     fun verifyCredentials(password: String, stored: HashedPassword): Boolean {
-        val salt = dec.decode(stored.salt)
-        val expected = dec.decode(stored.hash)
+        val salt = decoder.decode(stored.salt)
+        val expected = decoder.decode(stored.hash)
         return MessageDigest.isEqual(sha256(salt, password), expected)
     }
 
@@ -32,62 +32,65 @@ object PasswordUtils {
         }
 }
 
-// 3) Gestor de tokens de sesión
 class SessionTokenManager(
-    private val ttlMillis: Long = 5 * 60_000L,
-    private val allowedCommands: Set<String> = setOf("takeoff", "land"),
-    private val clock: () -> Long = System::currentTimeMillis
+    private val turnDurationMs: Long = 60_000L
 ) {
-    private data class Session(val userId: String, val expiresAt: Long)
-    private val sessions = ConcurrentHashMap<String, Session>()
+    private data class ActiveSession(val userId: String, val token: String, val expiresAt: Long)
 
-    sealed class Result {
-        data class Valid(val command: String, val userId: String) : Result()
-        data class Invalid(val reason: String) : Result()
+    @Volatile
+    private var activeSession: ActiveSession? = null
+
+    sealed class ValidationResult {
+        data class Valid(val command: String, val userId: String) : ValidationResult()
+        data class Invalid(val reason: String) : ValidationResult()
     }
 
+    @Synchronized
     fun issueToken(userId: String): String {
-        purgeExpired()
         val token = UUID.randomUUID().toString()
-        sessions[token] = Session(userId, clock() + ttlMillis)
+        activeSession = ActiveSession(
+            userId = userId,
+            token = token,
+            expiresAt = System.currentTimeMillis() + turnDurationMs
+        )
         return token
     }
 
-    fun revoke(token: String) { sessions.remove(token.lowercase()) }
-
-    fun validateOrder(order: String): Result {
-        val match = ORDER_REGEX.matchEntire(order.trim())
-            ?: return Result.Invalid("Formato inválido")
-        val (command, token) = match.destructured
-        if (command !in allowedCommands) return Result.Invalid("Comando no permitido")
-        val key = token.lowercase()
-        val session = sessions[key] ?: return Result.Invalid("Token desconocido")
-        if (clock() > session.expiresAt) {
-            sessions.remove(key)
-            return Result.Invalid("Token expirado")
-        }
-        return Result.Valid(command, session.userId)
+    @Synchronized
+    fun revokeToken() {
+        activeSession = null
     }
 
-    private fun purgeExpired() {
-        val now = clock()
-        sessions.entries.removeIf { it.value.expiresAt < now }
+    @Synchronized
+    fun validateOrder(rawMessage: String): ValidationResult {
+        val match = ORDER_REGEX.matchEntire(rawMessage.trim())
+            ?: return ValidationResult.Invalid("Formato inválido. Esperado: COMMAND:<orden>; TOKEN:<uuid>")
+
+        val command = match.groupValues[1].trim()
+        val receivedToken = match.groupValues[2].trim()
+
+        if (command.isEmpty()) {
+            return ValidationResult.Invalid("Comando vacío")
+        }
+
+        val session = activeSession
+            ?: return ValidationResult.Invalid("No hay ningún piloto con turno activo")
+
+        if (System.currentTimeMillis() > session.expiresAt) {
+            activeSession = null
+            return ValidationResult.Invalid("El turno de 60 segundos ha expirado")
+        }
+
+        if (!session.token.equals(receivedToken, ignoreCase = true)) {
+            return ValidationResult.Invalid("Token inválido o no corresponde al piloto activo")
+        }
+
+        return ValidationResult.Valid(command, session.userId)
     }
 
     companion object {
         private val ORDER_REGEX = Regex(
-            "^COMMAND:([a-z_]+);TOKEN:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+            "^COMMAND:([^;]+);\\s*TOKEN:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
         )
     }
-}
-
-fun main() {
-    val stored = PasswordUtils.hashPassword("secreto")
-    println(PasswordUtils.verifyCredentials("secreto", stored))   // true
-    println(PasswordUtils.verifyCredentials("otra", stored))      // false
-
-    val mgr = SessionTokenManager()
-    val token = mgr.issueToken("piloto1")
-    println(mgr.validateOrder("COMMAND:takeoff;TOKEN:$token"))    // Valid(takeoff, piloto1)
-    println(mgr.validateOrder("COMMAND:takeoff;TOKEN:${UUID.randomUUID()}")) // Invalid(Token desconocido)
 }
