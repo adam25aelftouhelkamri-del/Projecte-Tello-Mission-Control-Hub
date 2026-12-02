@@ -49,25 +49,3 @@ fun parseTelemetry(line: String): Telemetry? {
     // 5) Crear y devolver el objeto Telemetry
     return  Telemetry(battery, height, tempLow, tempHigh, speedX, speedY, speedZ)
 }
-
-fun main() {
-    // Línea válida (formato del SDK, termina en ;\r\n)
-    val valid =
-        "pitch:0;roll:0;yaw:0;vgx:5;vgy:0;vgz:-2;templ:60;temph:63;" + "tof:10;h:30;bat:87;baro:120.50;time:12;agx:0.00;agy:0.00;agz:-1000.00;\r\n"
-
-    // Línea rota (falta "bat")
-    val broken = "pitch:0;roll:0;h:30;"
-
-    // Línea con un valor que no es un número
-    val garbage = "vgx:5;vgy:0;vgz:-2;templ:60;temph:63;h:30;bat:abc;"
-
-    // TODO: llamar a parseTelemetry con cada línea e imprimir el resultado
-    // Resultado esperado:
-    //   valid   -> Telemetry(...) con los valores correctos
-    println(parseTelemetry(valid));
-    //   broken  -> null
-    println(parseTelemetry(broken));
-
-    //   garbage -> null
-    println(parseTelemetry(garbage));
-}
