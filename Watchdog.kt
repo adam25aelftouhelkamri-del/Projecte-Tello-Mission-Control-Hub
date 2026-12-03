@@ -46,19 +46,3 @@ class Watchdog(private val timeoutMs: Long = 5000, private val onLost: () -> Uni
         }
     }
 }
-
-fun main() {
-    val watchdog = Watchdog(onLost = { println("→ Enviando 'land' al dron") })
-    watchdog.start()
-
-    println("Dron vivo (3 s)...")
-    repeat(30) {
-        watchdog.feed()
-        Thread.sleep(100)
-    }
-
-    println("Silencio (7 s)...")
-    Thread.sleep(7000)
-
-    watchdog.feed()
-}
