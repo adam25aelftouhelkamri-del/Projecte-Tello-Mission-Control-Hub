@@ -19,10 +19,10 @@ class DroneLauncher(
 
     fun start(): Mode {
         return if (isRealDroneAvailable()) {
-            println("[DroneLauncher] Dron real detectado en $droneIp ($Mode.REAL_DRONE)")
+            println("[DroneLauncher] Dron real detectado en $droneIp (${Mode.REAL_DRONE})")
             Mode.REAL_DRONE
         } else {
-            println("[DroneLauncher] Sin respuesta del dron real. Iniciando $Mode.SIMULATOR...")
+            println("[DroneLauncher] Sin respuesta del dron real. Iniciando ${Mode.SIMULATOR}...")
             startSimulator()
             Mode.SIMULATOR
         }

@@ -109,6 +109,17 @@ class TurnQueue(
         }
     }
 
+    /**
+     * Estado actual de la cola en JSON (para GET /api/v1/queue).
+     * Se llama con el Mutex cogido para leer un estado coherente.
+     */
+    suspend fun statusJson(): String = mutex.withLock {
+        val pilotJson = currentPilot?.let { """"$it""" } ?: "null"
+        val waitingJson = usersWaiting.joinToString(",") { """"$it""" }
+        """{"pilot":$pilotJson,"waiting":[$waitingJson],"waitingCount":${usersWaiting.size},""" +
+                """"turnSeconds":$turnSeconds,"hasActiveTurn":${currentPilot != null}}"""
+    }
+
     // ===================== FUNCIONES PRIVADAS =====================
     // ⚠️ Se llaman SIEMPRE desde dentro de mutex.withLock.
     //    NO se vuelve a usar withLock aquí: el Mutex no es reentrante
