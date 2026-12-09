@@ -1,6 +1,7 @@
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import java.time.Duration
 import java.time.Instant
 import java.util.Collections
 import java.util.concurrent.Executors
@@ -48,19 +49,42 @@ class HttpApiServer(
         httpServer.createContext("$context/telemetry") { exchange ->
             if (!checkGet(exchange)) return@createContext
             val t = lastTelemetry
+
+            // sin telemetría todavía -> 503
             if (t == null) {
-                respond(exchange, 404, """{"error":"No telemetry available yet"}""")
-            } else {
-                val json = """{"battery":${t.battery},"height":${t.height},"tempLow":${t.tempLow},"tempHigh":${t.tempHigh},"speedX":${t.speedX},"speedY":${t.speedY},"speedZ":${t.speedZ}}"""
-                respond(exchange, 200, json)
+                respond(exchange, 503, errorJson("TELEMETRY_UNAVAILABLE", TELEMETRY_UNAVAILABLE_MESSAGE))
+                return@createContext
             }
+
+            // telemetría caducada (más de 5 s) -> 503
+            val ageMs = Duration.between(t.capturedAt, Instant.now()).toMillis()
+            if (ageMs > TELEMETRY_MAX_AGE_MS) {
+                respond(exchange, 503, errorJson("TELEMETRY_UNAVAILABLE", TELEMETRY_UNAVAILABLE_MESSAGE))
+                return@createContext
+            }
+
+            // JSON con el esquema Telemetry del OpenAPI
+            // (connected = true: si estuviera desconectado ya se habría respondido 503)
+            val json = """{
+                |"capturedAt":"${t.capturedAt}",
+                |"ageMs":$ageMs,
+                |"connected":true,
+                |"battery":{"percent":${t.battery}},
+                |"height":{"cm":${t.height},"tofCm":${t.tof},"barometerM":${t.baro}},
+                |"temperature":{"lowC":${t.tempLow},"highC":${t.tempHigh}},
+                |"speed":{"vgx":${t.speedX},"vgy":${t.speedY},"vgz":${t.speedZ}},
+                |"attitude":{"pitch":${t.pitch},"roll":${t.roll},"yaw":${t.yaw}},
+                |"flightTimeSeconds":${t.flightTime}
+                |}""".trimMargin()
+
+            respond(exchange, 200, json)
         }
 
         httpServer.createContext("$context/queue") { exchange ->
             if (!checkGet(exchange)) return@createContext
             respond(exchange, 200, getQueueStatusJson())
         }
-        
+
         httpServer.createContext("$context/history") { exchange ->
             if (!checkGet(exchange)) return@createContext
             val jsonItems = synchronized(commandHistory) {
@@ -95,5 +119,23 @@ class HttpApiServer(
         exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
         exchange.sendResponseHeaders(code, bytes.size.toLong())
         exchange.responseBody.use { it.write(bytes) }
+    }
+
+    // Texto en JSON: entre comillas y con \ y " escapados; null -> null
+    private fun jsonText(text: String?): String {
+        if (text == null) return "null"
+        val escaped = text.replace("\\", "\\\\").replace("\"", "\\\"")
+        return "\"$escaped\""
+    }
+
+    // Error con el esquema Error del OpenAPI
+    private fun errorJson(code: String, message: String): String =
+        """{"code":${jsonText(code)},"message":${jsonText(message)},"timestamp":"${Instant.now()}"}"""
+
+    companion object {
+        // Antigüedad máxima de la telemetría antes de considerarla caducada
+        private const val TELEMETRY_MAX_AGE_MS = 5000
+        private const val TELEMETRY_UNAVAILABLE_MESSAGE =
+            "No se ha recibido estado del dron en los últimos 5 segundos"
     }
 }
