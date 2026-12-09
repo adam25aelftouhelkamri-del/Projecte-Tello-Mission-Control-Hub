@@ -13,7 +13,8 @@ import kotlinx.coroutines.runBlocking
  * 2) Lanza DroneLauncher: detecta un dron real o levanta TelloSimulator.
  * 3) Conecta DroneLink: su recepción UDP de telemetría alimenta
  *    TelemetryHub y Watchdog.
- * 4) Arranca HttpApiServer (REST en :8080) y TcpServer (TLS en :8443)
+ * 4) Crea el CommandHistory compartido.
+ * 5) Arranca HttpApiServer (REST en :8080) y TcpServer (TLS en :8443)
  *    en paralelo sobre el mismo scope de corrutinas.
  *
  * Va dentro de un object porque Kotlin no permite dos `fun main()`
@@ -47,26 +48,31 @@ object BrokerMain {
             }
             watchdog.start()
 
-            // 4) API REST (necesita TcpServer para el estado de la cola -> referencia tardía)
+            // 4) Historial de órdenes: uno solo, compartido por TcpServer (escribe) y HttpApiServer (lee)
+            val commandHistory = CommandHistory()
+
+            // 5) API REST (necesita TcpServer para el estado de la cola -> referencia tardía)
             var tcpServer: TcpServer? = null
             val httpApiServer = HttpApiServer(
                 getQueueStatusJson = {
                     tcpServer?.queueStatusJson() ?: """{"status":"starting"}"""
-                }
+                },
+                commandHistory = commandHistory
             )
             httpApiServer.start()
 
-            // 5) Servidor TCP/TLS con autenticación, telemetría y cola de turnos
+            // 6) Servidor TCP/TLS con autenticación, telemetría y cola de turnos
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            tcpServer = TcpServer(
+            val server = TcpServer(
                 scope = scope,
                 telemetryHub = telemetryHub,
                 droneLink = droneLink,
-                httpApiServer = httpApiServer
+                commandHistory = commandHistory
             )
-            tcpServer!!.start()
+            tcpServer = server
+            server.start()
 
-            // 6) Alimentar lastTelemetry del API REST con cada telemetría publicada
+            // 7) Alimentar lastTelemetry del API REST con cada telemetría publicada
             scope.launch {
                 telemetryHub.telemetry.collect { httpApiServer.updateTelemetry(it) }
             }

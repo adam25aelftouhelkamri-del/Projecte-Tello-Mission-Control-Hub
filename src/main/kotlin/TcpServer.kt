@@ -3,6 +3,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
@@ -10,6 +11,7 @@ import java.net.InetAddress
 import java.net.Socket
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
@@ -38,7 +40,7 @@ class TcpServer(
     private val scope: CoroutineScope,
     private val telemetryHub: TelemetryHub,
     private val droneLink: DroneLink,
-    private val httpApiServer: HttpApiServer? = null,
+    private val commandHistory: CommandHistory,    // historial compartido con HttpApiServer
     private val host: String = "0.0.0.0",
     private val port: Int = 8443,
     private val keyStorePath: String = "keystore.jks",
@@ -105,6 +107,12 @@ class TcpServer(
         serverSocket = null
         println("[TcpServer] Servidor detenido.")
     }
+
+    /**
+     * Estado de la cola en JSON (para GET /api/v1/queue).
+     * HttpApiServer lo llama desde sus hilos normales: runBlocking espera a la función suspend.
+     */
+    fun queueStatusJson(): String = runBlocking { turnQueue.statusJson() }
 
     // ===================== GESTIÓN DE CLIENTES =====================
 
@@ -198,9 +206,12 @@ class TcpServer(
 
     /**
      * Valida el token del mensaje COMMAND contra la cola de turnos,
-     * envía la orden al dron y la guarda en el historial del HttpApiServer.
+     * envía la orden al dron y la guarda en el historial (también si se rechaza).
      */
     private suspend fun handleCommand(session: ClientSession, line: String) {
+        // momento en que el servidor recibe la orden
+        val issuedAt = Instant.now()
+
         // 1) Extraer orden y token con el formato COMMAND:<orden>; TOKEN:<uuid>
         val match = COMMAND_REGEX.matchEntire(line.trim())
         if (match == null) {
@@ -210,8 +221,9 @@ class TcpServer(
         val command = match.groupValues[1].trim()
         val token = match.groupValues[2].trim()
 
-        // 2) El token debe ser el del piloto que tiene el turno ahora mismo
+        // 2) Token incorrecto: no se envía al dron, se guarda como "rejected"
         if (!turnQueue.isValidToken(token)) {
+            commandHistory.record(session.user, command, "rejected", null, issuedAt, null)
             session.send("COMMAND_ERROR;REASON:INVALID_TOKEN")
             return
         }
@@ -219,10 +231,21 @@ class TcpServer(
         // 3) Enviar la orden al dron (bloquea hasta ~7 s si no responde)
         val response = droneLink.sendCommand(command)
 
-        // 4) Guardarla en el historial del API HTTP
-        httpApiServer?.addCommandRecord(session.user, command, response)
+        // 4) Convertir la respuesta del dron al "status" del OpenAPI
+        val status = when {
+            response == "timeout" -> "timeout"
+            response.startsWith("error") -> "error"
+            else -> "ok"
+        }
 
-        // 5) Responder al cliente
+        // 5) Guardar en el historial (en timeout el dron no respondió: sin respuesta ni hora)
+        if (status == "timeout") {
+            commandHistory.record(session.user, command, status, null, issuedAt, null)
+        } else {
+            commandHistory.record(session.user, command, status, response, issuedAt, Instant.now())
+        }
+
+        // 6) Responder al cliente
         session.send("COMMAND_OK;$response")
     }
 
