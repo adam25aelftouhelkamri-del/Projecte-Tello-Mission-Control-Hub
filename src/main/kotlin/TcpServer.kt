@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
+import kotlinx.coroutines.runBlocking
 
 /**
  * Servidor TCP seguro (TLS) del Mission Control Hub.
@@ -105,6 +106,12 @@ class TcpServer(
         serverSocket = null
         println("[TcpServer] Servidor detenido.")
     }
+    /**
+     * Estado de la cola en JSON (para GET /api/v1/queue).
+     * HttpApiServer lo llama desde sus hilos normales: runBlocking espera a la función suspend.
+     */
+    fun queueStatusJson(): String = runBlocking { turnQueue.statusJson() }
+
 
     // ===================== GESTIÓN DE CLIENTES =====================
 
