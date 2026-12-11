@@ -3,9 +3,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -13,6 +14,7 @@ import java.util.UUID
  * - Un único piloto activo a la vez, con un token UUID.
  * - El resto de usuarios espera en orden de llegada.
  * - Cada turno dura como máximo turnSeconds segundos.
+ * - Guarda cuándo empezó el turno y cuándo entró cada usuario en la cola (para GET /queue).
  * - Todo el estado se protege con un Mutex.
  *
  * onEvent(usuario, mensaje) se llama para avisar a un usuario
@@ -37,6 +39,12 @@ class TurnQueue(
     // Token del piloto actual (null si nadie vuela)
     private var currentPilotToken: String? = null
 
+    // Momento en que el piloto actual recibió el control (null si nadie vuela)
+    private var controlSince: Instant? = null
+
+    // Usuario en espera -> momento en que entró en la cola
+    private val enqueuedAt = mutableMapOf<String, Instant>()
+
     // Temporizador del turno actual (null si no hay turno)
     private var timerJob: Job? = null
 
@@ -57,8 +65,9 @@ class TurnQueue(
                 // 2) Nadie vuela: pasa a ser el piloto
                 grantTo(user)
             } else {
-                // 3) Alguien vuela: entra al final de la cola
+                // 3) Alguien vuela: entra al final de la cola (y se guarda cuándo)
                 usersWaiting.add(user)
+                enqueuedAt[user] = Instant.now()
                 onEvent(user, "QUEUED;POSITION:${usersWaiting.size}")
             }
         }
@@ -104,20 +113,36 @@ class TurnQueue(
             } else if (usersWaiting.contains(user)) {
                 // 2) Estaba en la cola: se quita y los demás avanzan
                 usersWaiting.remove(user)
+                enqueuedAt.remove(user)
                 notifyPositions()
             }
         }
     }
 
     /**
-     * Estado actual de la cola en JSON (para GET /api/v1/queue).
-     * Se llama con el Mutex cogido para leer un estado coherente.
+     * Estado actual de la cola en JSON, con el esquema QueueState del OpenAPI
+     * (para GET /api/v1/queue). Se llama con el Mutex cogido para leer un estado coherente.
      */
     suspend fun statusJson(): String = mutex.withLock {
-        val pilotJson = currentPilot?.let { """"$it""" } ?: "null"
-        val waitingJson = usersWaiting.joinToString(",") { """"$it""" }
-        """{"pilot":$pilotJson,"waiting":[$waitingJson],"waitingCount":${usersWaiting.size},""" +
-                """"turnSeconds":$turnSeconds,"hasActiveTurn":${currentPilot != null}}"""
+        val now = Instant.now()
+
+        // Piloto activo (copias locales: una propiedad var no admite smart cast)
+        val pilot = currentPilot
+        val since = controlSince
+        val activePilotJson = if (pilot == null || since == null) {
+            "null"
+        } else {
+            val elapsed = Duration.between(since, now).seconds
+            val remaining = (turnSeconds - elapsed).coerceAtLeast(0)
+            """{"userId":"$pilot","username":"$pilot","controlSince":"$since","remainingSeconds":$remaining}"""
+        }
+
+        // Usuarios en espera, en orden (la posición empieza en 1)
+        val waitingJson = usersWaiting.mapIndexed { index, user ->
+            """{"userId":"$user","username":"$user","position":${index + 1},"enqueuedAt":"${enqueuedAt[user]}"}"""
+        }.joinToString(",")
+
+        """{"activePilot":$activePilotJson,"waiting":[$waitingJson],"queueLength":${usersWaiting.size},"turnDurationSeconds":$turnSeconds,"timestamp":"$now"}"""
     }
 
     // ===================== FUNCIONES PRIVADAS =====================
@@ -126,11 +151,12 @@ class TurnQueue(
     //    (se bloquearía esperándose a sí mismo).
 
     /**
-     * Da el control a un usuario: piloto + token + temporizador.
+     * Da el control a un usuario: piloto + momento de inicio + token + temporizador.
      */
     private fun grantTo(user: String) {
-        // 1) Guardar el piloto
+        // 1) Guardar el piloto y el momento en que recibe el control
         currentPilot = user
+        controlSince = Instant.now()
 
         // 2) Generar un token nuevo (val local: String, nunca null)
         val token = UUID.randomUUID().toString()
@@ -156,13 +182,16 @@ class TurnQueue(
             onEvent(pilot, "CONTROL_ENDED;REASON:$reason")
         }
 
-        // 3) Borrar piloto y token
+        // 3) Borrar piloto, token y momento de inicio
         currentPilot = null
         currentPilotToken = null
+        controlSince = null
 
         // 4) Si hay alguien esperando: sale de la cola y pasa a ser el piloto
         if (usersWaiting.isNotEmpty()) {
-            grantTo(usersWaiting.removeFirst())
+            val next = usersWaiting.removeFirst()
+            enqueuedAt.remove(next)
+            grantTo(next)
         }
 
         // 5) Avisar a los que siguen esperando de su nueva posición
