@@ -22,6 +22,7 @@ import javax.net.ssl.SSLServerSocket
  *
  * - Usa SSLServerSocket con el certificado autofirmado de keystore.jks.
  * - Cada cliente se autentica con usuario/contraseña (PasswordUtils).
+ * - Un mismo usuario no puede tener dos sesiones abiertas a la vez.
  * - Por cada cliente autenticado se lanza una corrutina que le reenvía
  *   en tiempo real la telemetría del SharedFlow de TelemetryHub.
  * - Los mensajes de texto del cliente siguen el protocolo:
@@ -31,7 +32,7 @@ import javax.net.ssl.SSLServerSocket
  *     COMMAND:<orden>; TOKEN:<uuid>          (orden de vuelo con token)
  *
  * Las respuestas del servidor:
- *     AUTH_REQUIRED / AUTH_OK / AUTH_FAILED
+ *     AUTH_REQUIRED / AUTH_OK / AUTH_FAILED / AUTH_FAILED;REASON:ALREADY_CONNECTED
  *     TELEMETRY:{...}          (telemetría en tiempo real)
  *     <evento de TurnQueue>    (QUEUED, CONTROL_GRANTED, CONTROL_ENDED...)
  *     COMMAND_OK;<resp> / COMMAND_ERROR;<motivo> / RELEASE_OK / RELEASE_ERROR
@@ -46,10 +47,14 @@ class TcpServer(
     private val keyStorePath: String = "keystore.jks",
     private val keyStorePassword: String = "changeit",
     private val turnSeconds: Long = 60,
-    // Usuarios válidos con su contraseña ya hasheada (PasswordUtils.hashPassword).
-    // Por defecto: admin / admin123 (solo para desarrollo).
-    private val users: Map<String, PasswordUtils.HashedPassword> =
-        mapOf("admin" to PasswordUtils.hashPassword("admin123"))
+    // Usuarios de prueba con su contraseña ya hasheada (PasswordUtils.hashPassword).
+    // Solo para desarrollo: en producción vendrían de una base de datos o un fichero.
+    private val users: Map<String, PasswordUtils.HashedPassword> = mapOf(
+        "admin" to PasswordUtils.hashPassword("admin123"),
+        "marta" to PasswordUtils.hashPassword("marta123"),
+        "jordi" to PasswordUtils.hashPassword("jordi123"),
+        "laia" to PasswordUtils.hashPassword("laia123")
+    )
 ) {
     // Sesiones activas: usuario -> cliente
     private val sessions = ConcurrentHashMap<String, ClientSession>()
@@ -134,10 +139,19 @@ class TcpServer(
         val password = credentials.getOrNull(1).orEmpty()
         val stored = users[user]
 
+        // Usuario o contraseña incorrectos
         if (stored == null || !PasswordUtils.verifyCredentials(password, stored)) {
             sendRaw(socket, "AUTH_FAILED")
             socket.close()
             println("[TcpServer] Autenticación fallida: $user")
+            return
+        }
+
+        // Un usuario no puede tener dos sesiones a la vez
+        if (sessions.containsKey(user)) {
+            sendRaw(socket, "AUTH_FAILED;REASON:ALREADY_CONNECTED")
+            socket.close()
+            println("[TcpServer] Login rechazado: $user ya está conectado")
             return
         }
 
