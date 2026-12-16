@@ -317,7 +317,7 @@ class TcpServer(
                 """"tempHigh":$tempHigh,"speedX":$speedX,"speedY":$speedY,"speedZ":$speedZ}"""
 
     companion object {
-        // Mismo formato que SessionTokenManager.ORDER_REGEX en SecurityUtils.kt
+        // Formato COMMAND:<orden>; TOKEN:<uuid>
         private val COMMAND_REGEX = Regex(
             "^COMMAND:([^;]+);\\s*TOKEN:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
         )
