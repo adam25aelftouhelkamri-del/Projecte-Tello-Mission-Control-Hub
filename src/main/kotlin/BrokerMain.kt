@@ -3,6 +3,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
@@ -78,6 +79,23 @@ object BrokerMain {
             }
 
             println("[Broker] Listo -> REST http://localhost:8080/api/v1 | TCP/TLS :8443")
+
+            // 8) Demo automática con dron real: despega, espera 5s, aterriza
+            if (mode == DroneLauncher.Mode.REAL_DRONE) {
+                println("[Broker] MODO DEMO: despegando en 3 segundos...")
+                delay(3000)
+                println("[Broker] Despegando...")
+                val takeoffResp = droneLink.sendCommand("takeoff")
+                println("[Broker] takeoff -> $takeoffResp")
+                if (takeoffResp == "ok") {
+                    delay(5000)
+                    println("[Broker] Aterrizando...")
+                    val landResp = droneLink.sendCommand("land")
+                    println("[Broker] land -> $landResp")
+                }
+                println("[Broker] Demo completada. Servidor sigue activo.")
+            }
+
             awaitCancellation()
         }
     }
