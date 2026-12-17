@@ -62,9 +62,9 @@ object ClientMain {
         }
 
         print("Usuario: ")
-        val user = readLine()?.trim().orEmpty()
+        val user = readlnOrNull()?.trim().orEmpty()
         print("Contraseña: ")
-        val password = readLine().orEmpty()
+        val password = readlnOrNull().orEmpty()
         writer.println("LOGIN:$user:$password")
 
         when (val auth = reader.readLine()) {
@@ -102,7 +102,7 @@ object ClientMain {
 
         while (true) {
             print("> ")
-            val input = readLine()?.trim() ?: break
+            val input = readlnOrNull()?.trim() ?: break
             if (input.isEmpty()) continue
 
             writer.println(input)
