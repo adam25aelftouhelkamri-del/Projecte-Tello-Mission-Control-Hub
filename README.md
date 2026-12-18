@@ -1,7 +1,5 @@
 # Projecte-Tello-Mission-Control-Hub
 
-**GitHub:** https://github.com/adam25aelftouhelkamri-del/Projecte-Tello-Mission-Control-Hub
-
 ## Descripción
 
 Servidor broker para controlar un dron Tello mediante:
